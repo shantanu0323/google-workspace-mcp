@@ -118,6 +118,28 @@ def gmail_set_vacation(enable: bool, subject: str = "", body: str = "",
     return tools_gmail.gmail_set_vacation(enable, subject, body, html, start_time, end_time,
                                           contacts_only, domain_only)
 
+
+@mcp.tool()
+def gmail_batch_modify_labels(message_ids: list[str], add_labels: list[str] = None,
+                               remove_labels: list[str] = None) -> str:
+    """Apply label changes to a list of message IDs in one API call."""
+    return tools_gmail.gmail_batch_modify_labels(message_ids, add_labels, remove_labels)
+
+@mcp.tool()
+def gmail_batch_delete(message_ids: list[str]) -> str:
+    """Permanently delete a list of message IDs in one API call."""
+    return tools_gmail.gmail_batch_delete(message_ids)
+
+@mcp.tool()
+def gmail_batch_archive(message_ids: list[str]) -> str:
+    """Remove INBOX label from a list of messages (archive) in one API call."""
+    return tools_gmail.gmail_batch_archive(message_ids)
+
+@mcp.tool()
+def gmail_batch_mark_read(message_ids: list[str]) -> str:
+    """Mark a list of messages as read (remove UNREAD label) in one API call."""
+    return tools_gmail.gmail_batch_mark_read(message_ids)
+
 # ── Calendar ─────────────────────────────────────────────────────────────────
 
 @mcp.tool()

@@ -202,6 +202,38 @@ def gmail_modify_labels(message_id: str, add_labels: list[str] = None,
     return json.dumps({"status": "modified", "id": result["id"], "labels": result.get("labelIds", [])})
 
 
+def gmail_batch_modify_labels(message_ids: list[str], add_labels: list[str] = None,
+                               remove_labels: list[str] = None) -> str:
+    svc = _gmail()
+    body = {}
+    if add_labels:
+        body["addLabelIds"] = add_labels
+    if remove_labels:
+        body["removeLabelIds"] = remove_labels
+    for i in range(0, len(message_ids), 1000):
+        svc.users().messages().batchModify(
+            userId="me", body={"ids": message_ids[i:i + 1000], **body}
+        ).execute()
+    return json.dumps({"status": "modified", "count": len(message_ids)})
+
+
+def gmail_batch_delete(message_ids: list[str]) -> str:
+    svc = _gmail()
+    for i in range(0, len(message_ids), 1000):
+        svc.users().messages().batchDelete(
+            userId="me", body={"ids": message_ids[i:i + 1000]}
+        ).execute()
+    return json.dumps({"status": "deleted", "count": len(message_ids)})
+
+
+def gmail_batch_archive(message_ids: list[str]) -> str:
+    return gmail_batch_modify_labels(message_ids, remove_labels=["INBOX"])
+
+
+def gmail_batch_mark_read(message_ids: list[str]) -> str:
+    return gmail_batch_modify_labels(message_ids, remove_labels=["UNREAD"])
+
+
 def gmail_send_draft(draft_id: str) -> str:
     """Send an existing Gmail draft.
 
