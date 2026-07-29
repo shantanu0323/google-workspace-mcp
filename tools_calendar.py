@@ -13,8 +13,15 @@ def calendar_list_calendars() -> str:
     """List all calendars the user has access to."""
     svc = _cal()
     result = svc.calendarList().list().execute()
-    calendars = [{"id": c["id"], "summary": c.get("summary", ""), "primary": c.get("primary", False)}
-                 for c in result.get("items", [])]
+    calendars = [{
+        "id": c["id"],
+        "summary": c.get("summary", ""),
+        "primary": c.get("primary", False),
+        "timeZone": c.get("timeZone", ""),
+        "backgroundColor": c.get("backgroundColor", ""),
+        "accessRole": c.get("accessRole", ""),
+        "defaultReminders": c.get("defaultReminders", []),
+    } for c in result.get("items", [])]
     return json.dumps(calendars, indent=2)
 
 
@@ -58,7 +65,8 @@ def calendar_get_events(calendar_id: str = "primary", time_min: str = "",
 
 def calendar_create_event(summary: str, start: str, end: str, calendar_id: str = "primary",
                           description: str = "", location: str = "", attendees: list[str] = None,
-                          timezone: str = "America/Toronto", add_google_meet: bool = False) -> str:
+                          timezone: str = "America/Toronto", add_google_meet: bool = False,
+                          recurrence: list[str] = None, send_updates: str = "none") -> str:
     """Create a new calendar event.
 
     Args:
@@ -71,6 +79,8 @@ def calendar_create_event(summary: str, start: str, end: str, calendar_id: str =
         attendees: List of attendee email addresses.
         timezone: Timezone (default America/Toronto).
         add_google_meet: If True, automatically creates a Google Meet video conference link.
+        recurrence: List of RRULE/EXRULE/RDATE/EXDATE strings (e.g. ['RRULE:FREQ=WEEKLY;BYDAY=MO']).
+        send_updates: Who receives notification emails — 'all', 'externalOnly', or 'none' (default).
     """
     import uuid
 
@@ -91,6 +101,8 @@ def calendar_create_event(summary: str, start: str, end: str, calendar_id: str =
         event["location"] = location
     if attendees:
         event["attendees"] = [{"email": a} for a in attendees]
+    if recurrence:
+        event["recurrence"] = recurrence
     if add_google_meet:
         event["conferenceData"] = {
             "createRequest": {
@@ -101,7 +113,8 @@ def calendar_create_event(summary: str, start: str, end: str, calendar_id: str =
 
     result = svc.events().insert(
         calendarId=calendar_id, body=event,
-        conferenceDataVersion=1 if add_google_meet else 0
+        conferenceDataVersion=1 if add_google_meet else 0,
+        sendUpdates=send_updates,
     ).execute()
 
     out = {"status": "created", "id": result["id"], "htmlLink": result.get("htmlLink", "")}
@@ -118,7 +131,8 @@ def calendar_create_event(summary: str, start: str, end: str, calendar_id: str =
 def calendar_update_event(event_id: str, calendar_id: str = "primary",
                           summary: str = "", start: str = "", end: str = "",
                           description: str = "", location: str = "",
-                          timezone: str = "America/Toronto") -> str:
+                          timezone: str = "America/Toronto", add_google_meet: bool = False,
+                          clear_fields: list[str] = None, send_updates: str = "none") -> str:
     """Update an existing calendar event.
 
     Args:
@@ -130,7 +144,12 @@ def calendar_update_event(event_id: str, calendar_id: str = "primary",
         description: New description (empty = no change).
         location: New location (empty = no change).
         timezone: Timezone for the event.
+        add_google_meet: If True, adds a Google Meet video conference link to the event.
+        clear_fields: List of fields to explicitly blank out — 'description', 'location', 'attendees'.
+        send_updates: Who receives notification emails — 'all', 'externalOnly', or 'none' (default).
     """
+    import uuid
+
     svc = _cal()
     event = svc.events().get(calendarId=calendar_id, eventId=event_id).execute()
 
@@ -151,19 +170,51 @@ def calendar_update_event(event_id: str, calendar_id: str = "primary",
     if location:
         event["location"] = location
 
-    result = svc.events().update(calendarId=calendar_id, eventId=event_id, body=event).execute()
-    return json.dumps({"status": "updated", "id": result["id"]})
+    for field in (clear_fields or []):
+        if field == "description":
+            event["description"] = ""
+        elif field == "location":
+            event["location"] = ""
+        elif field == "attendees":
+            event["attendees"] = []
+
+    conf_version = 0
+    if add_google_meet:
+        event["conferenceData"] = {
+            "createRequest": {
+                "requestId": uuid.uuid4().hex,
+                "conferenceSolutionKey": {"type": "hangoutsMeet"},
+            }
+        }
+        conf_version = 1
+
+    result = svc.events().update(
+        calendarId=calendar_id, eventId=event_id, body=event,
+        conferenceDataVersion=conf_version, sendUpdates=send_updates,
+    ).execute()
+
+    out = {"status": "updated", "id": result["id"]}
+    conf = result.get("conferenceData", {})
+    if conf:
+        for ep in conf.get("entryPoints", []):
+            if ep.get("entryPointType") == "video":
+                out["meetLink"] = ep.get("uri", "")
+                break
+    return json.dumps(out)
 
 
-def calendar_delete_event(event_id: str, calendar_id: str = "primary") -> str:
+def calendar_delete_event(event_id: str, calendar_id: str = "primary",
+                          send_updates: str = "none") -> str:
     """Delete a calendar event.
 
     Args:
         event_id: The event ID to delete.
         calendar_id: Calendar ID (default 'primary').
+        send_updates: Who receives cancellation emails — 'all', 'externalOnly', or 'none' (default).
     """
     svc = _cal()
-    svc.events().delete(calendarId=calendar_id, eventId=event_id).execute()
+    svc.events().delete(calendarId=calendar_id, eventId=event_id,
+                        sendUpdates=send_updates).execute()
     return json.dumps({"status": "deleted", "id": event_id})
 
 

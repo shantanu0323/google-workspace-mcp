@@ -156,23 +156,29 @@ def calendar_get_events(calendar_id: str = "primary", time_min: str = "",
 @mcp.tool()
 def calendar_create_event(summary: str, start: str, end: str, calendar_id: str = "primary",
                           description: str = "", location: str = "", attendees: list[str] = None,
-                          timezone: str = "America/Toronto", add_google_meet: bool = False) -> str:
+                          timezone: str = "America/Toronto", add_google_meet: bool = False,
+                          recurrence: list[str] = None, send_updates: str = "none") -> str:
     """Create a calendar event. Use RFC3339 datetimes for timed events or YYYY-MM-DD for all-day. Set add_google_meet=True to auto-generate a Google Meet link."""
     return tools_calendar.calendar_create_event(summary, start, end, calendar_id, description,
-                                                 location, attendees, timezone, add_google_meet)
+                                                 location, attendees, timezone, add_google_meet,
+                                                 recurrence, send_updates)
 
 @mcp.tool()
 def calendar_update_event(event_id: str, calendar_id: str = "primary", summary: str = "",
                           start: str = "", end: str = "", description: str = "",
-                          location: str = "", timezone: str = "America/Toronto") -> str:
+                          location: str = "", timezone: str = "America/Toronto",
+                          add_google_meet: bool = False, clear_fields: list[str] = None,
+                          send_updates: str = "none") -> str:
     """Update an existing calendar event. Only provided fields are changed."""
     return tools_calendar.calendar_update_event(event_id, calendar_id, summary, start, end,
-                                                 description, location, timezone)
+                                                 description, location, timezone, add_google_meet,
+                                                 clear_fields, send_updates)
 
 @mcp.tool()
-def calendar_delete_event(event_id: str, calendar_id: str = "primary") -> str:
+def calendar_delete_event(event_id: str, calendar_id: str = "primary",
+                          send_updates: str = "none") -> str:
     """Delete a calendar event."""
-    return tools_calendar.calendar_delete_event(event_id, calendar_id)
+    return tools_calendar.calendar_delete_event(event_id, calendar_id, send_updates)
 
 @mcp.tool()
 def calendar_freebusy(time_min: str, time_max: str, calendars: list[str] = None,

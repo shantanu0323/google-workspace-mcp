@@ -64,9 +64,9 @@ First time you use any tool, a browser window opens for Google OAuth. Sign in, a
 
 ---
 
-## Tools (108 total)
+## Tools (112 total)
 
-### Gmail (18)
+### Gmail (22)
 - `gmail_search` — search with Gmail query syntax
 - `gmail_read_message` — read full message content
 - `gmail_read_thread` — read all messages in a thread
@@ -76,7 +76,11 @@ First time you use any tool, a browser window opens for Google OAuth. Sign in, a
 - `gmail_list_labels` — list all labels
 - `gmail_create_label` — create new labels
 - `gmail_delete_label` — delete labels
-- `gmail_modify_labels` — archive, mark read/unread, star, etc
+- `gmail_modify_labels` — archive, mark read/unread, star, etc (single message)
+- `gmail_batch_modify_labels` — apply label changes to multiple messages at once
+- `gmail_batch_delete` — permanently delete multiple messages at once
+- `gmail_batch_archive` — archive multiple messages at once
+- `gmail_batch_mark_read` — mark multiple messages as read at once
 - `gmail_get_attachment` — download attachments
 - `gmail_trash` — move to trash
 - `gmail_untrash` — restore from trash
@@ -87,10 +91,10 @@ First time you use any tool, a browser window opens for Google OAuth. Sign in, a
 - `gmail_set_vacation` — set vacation responder
 
 ### Calendar (8)
-- `calendar_list_calendars` — list all calendars
+- `calendar_list_calendars` — list all calendars (includes timeZone, backgroundColor, accessRole, defaultReminders)
 - `calendar_get_events` — get events with time range and search
-- `calendar_create_event` — create events with attendees + Google Meet links
-- `calendar_update_event` — update existing events
+- `calendar_create_event` — create events with attendees, Google Meet links, and recurrence rules (RRULE)
+- `calendar_update_event` — update existing events; supports adding Google Meet, clearing fields, updating attendees
 - `calendar_delete_event` — delete events
 - `calendar_freebusy` — query free/busy availability
 - `calendar_list_recurring_instances` — list instances of recurring events
@@ -202,9 +206,9 @@ Want to rebuild this from scratch using Claude? Paste this into Claude Code Desk
 
 > Build me a Python MCP server using FastMCP at ~/Desktop/google-workspace-mcp/. It should give me full access to Google Workspace with these tools:
 >
-> Gmail (18): search, read message, read thread, send (with CC/BCC, HTML, threading for replies), create draft, send draft, list labels, create label, delete label, modify labels (archive, star, mark read/unread), get attachment, trash, untrash, list filters, create filter, delete filter, get vacation responder, set vacation responder
+> Gmail (22): search, read message, read thread, send (with CC/BCC, HTML, threading for replies), create draft, send draft, list labels, create label, delete label, modify labels (archive, star, mark read/unread), batch modify labels, batch delete, batch archive, batch mark read, get attachment, trash, untrash, list filters, create filter, delete filter, get vacation responder, set vacation responder
 >
-> Calendar (8): list calendars, get events (with time range + search), create event (with attendees, timezone, Google Meet link generation), update event, delete event, query free/busy, list recurring event instances, quick add from text string
+> Calendar (8): list calendars (with timeZone/backgroundColor/accessRole/defaultReminders), get events (with time range + search), create event (with attendees, timezone, Google Meet link, recurrence rules via RRULE, send_updates control), update event (add Google Meet, clear fields, send_updates control), delete event (send_updates control), query free/busy, list recurring event instances, quick add from text string
 >
 > Meet (7): create meeting space, get meeting space, list participants, get artifacts (recordings + transcripts), end active conference, list conference records, list participant sessions
 >
