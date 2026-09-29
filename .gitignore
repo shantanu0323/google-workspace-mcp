@@ -4,3 +4,4 @@ __pycache__/
 .env
 token.json
 credentials.json
+client_secret*.json

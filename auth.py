@@ -3,11 +3,9 @@ Google OAuth2 authentication and service builder.
 Handles OAuth flow, token storage, token refresh, and building Google API service objects.
 """
 
-import json
-import os
 from pathlib import Path
 from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 
@@ -36,46 +34,33 @@ SCOPES = [
 _service_cache: dict = {}
 
 
+_REAUTH_MSG = (
+    "Run auth setup from a terminal, then restart the MCP server:\n"
+    "  cd /Users/spramanik/Projects/google-workspace-mcp\n"
+    "  uv run auth_setup.py"
+)
+
+
 def _get_credentials() -> Credentials:
-    """Get valid OAuth2 credentials, refreshing or re-authenticating as needed."""
+    """Get valid OAuth2 credentials, refreshing silently or raising with clear instructions."""
     creds = None
 
-    # Try loading existing token
     if TOKEN_FILE.exists():
         creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
 
-    # If no valid creds, do the OAuth flow
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
+            try:
+                creds.refresh(Request())
+            except RefreshError:
+                TOKEN_FILE.unlink(missing_ok=True)
+                raise RuntimeError(
+                    "Token refresh failed (token expired or revoked).\n" + _REAUTH_MSG
+                )
+            TOKEN_DIR.mkdir(parents=True, exist_ok=True)
+            TOKEN_FILE.write_text(creds.to_json())
         else:
-            # Build credentials.json from env vars if it doesn't exist
-            if not CREDS_FILE.exists():
-                client_id = os.environ.get("GOOGLE_OAUTH_CLIENT_ID")
-                client_secret = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET")
-                if not client_id or not client_secret:
-                    raise RuntimeError(
-                        "No credentials found. Either place credentials.json in ~/.gw-mcp/ "
-                        "or set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET env vars."
-                    )
-                TOKEN_DIR.mkdir(parents=True, exist_ok=True)
-                creds_data = {
-                    "installed": {
-                        "client_id": client_id,
-                        "client_secret": client_secret,
-                        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-                        "token_uri": "https://oauth2.googleapis.com/token",
-                        "redirect_uris": ["urn:ietf:wg:oauth:2.0:oob", "http://localhost"],
-                    }
-                }
-                CREDS_FILE.write_text(json.dumps(creds_data))
-
-            flow = InstalledAppFlow.from_client_secrets_file(str(CREDS_FILE), SCOPES)
-            creds = flow.run_local_server(port=0)
-
-        # Save token for next time
-        TOKEN_DIR.mkdir(parents=True, exist_ok=True)
-        TOKEN_FILE.write_text(creds.to_json())
+            raise RuntimeError("No valid token found.\n" + _REAUTH_MSG)
 
     return creds
 

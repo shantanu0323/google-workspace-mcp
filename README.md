@@ -15,23 +15,20 @@ Built with FastMCP. Uses your own Google Cloud OAuth credentials. You own everyt
 1. Go to https://console.cloud.google.com → Create a new project
 2. Enable these APIs (APIs & Services → Library):
    - Gmail, Calendar, Drive, Docs, Sheets, Slides, Forms, Tasks, People, Google Meet
-3. Set up OAuth consent screen (APIs & Services → OAuth consent screen):
-   - Choose External, add your email as test user
-   - Add all workspace scopes
-4. Create OAuth credentials (APIs & Services → Credentials → Create → OAuth Client ID → Desktop Application)
-5. Copy the **Client ID** and **Client Secret**
+3. Set up OAuth consent screen (APIs & Services → OAuth consent screen → Audience):
+   - Choose **External**
+   - Set publishing status to **In production** (prevents refresh tokens from expiring after 7 days)
+4. Create OAuth credentials (APIs & Services → Credentials → Create → OAuth Client ID → **Desktop application**)
+5. Download the JSON file — save it as `client_secret.json` in the project root
 
-### 2. Install & Run
+### 2. Authenticate (run once from terminal)
 
 ```bash
-# Set your credentials
-export GOOGLE_OAUTH_CLIENT_ID="your-client-id-here"
-export GOOGLE_OAUTH_CLIENT_SECRET="your-client-secret-here"
-
-# Run with uv (no install needed)
 cd google-workspace-mcp
-uv run server.py
+uv run auth_setup.py --client-secrets client_secret.json
 ```
+
+A browser window opens. Sign in with your Google account and approve the permissions. The token is saved to `~/.gw-mcp/token.json`. You only need to do this once — the token silently refreshes while the server is running.
 
 ### 3. Connect to Claude Desktop
 
@@ -42,25 +39,62 @@ Edit `~/Library/Application Support/Claude/claude_desktop_config.json`:
   "mcpServers": {
     "google_workspace": {
       "command": "uv",
-      "args": ["run", "--directory", "/path/to/google-workspace-mcp", "server.py"],
-      "env": {
-        "GOOGLE_OAUTH_CLIENT_ID": "your-client-id",
-        "GOOGLE_OAUTH_CLIENT_SECRET": "your-client-secret"
-      }
+      "args": ["run", "--directory", "/path/to/google-workspace-mcp", "server.py"]
     }
   }
 }
 ```
 
+Replace `/path/to/google-workspace-mcp` with the absolute path to this repo, e.g. `/Users/you/Projects/google-workspace-mcp`.
+
+Restart Claude Desktop. The server should appear as connected in Settings → Developer.
+
 ### 4. Connect to Claude Code
 
 ```bash
-claude mcp add google_workspace -- uv run --directory /path/to/google-workspace-mcp server.py
+claude mcp add google-workspace-personal -- uv run --directory /path/to/google-workspace-mcp server.py
 ```
 
-### 5. First authentication
+Verify it's running:
 
-First time you use any tool, a browser window opens for Google OAuth. Sign in, approve the permissions, done. Token is saved to `~/.gw-mcp/token.json` and auto-refreshes.
+```bash
+claude mcp list
+```
+
+You should see `google-workspace-personal` with status `✔ Connected`.
+
+### 5. Verify tools are available
+
+In Claude, ask: *"List my Gmail labels"* or *"What's on my calendar today?"* — if tools are available, it will respond with real data.
+
+---
+
+## Re-authenticating
+
+The token stored at `~/.gw-mcp/token.json` silently refreshes itself. You should never need to re-auth under normal use.
+
+If the server reports a token error (e.g. you revoked access in your Google account, or the token file was deleted), re-run auth setup from a terminal and restart the server:
+
+```bash
+cd /path/to/google-workspace-mcp
+uv run auth_setup.py
+```
+
+Then kill and restart the MCP server process (Claude Code restarts it automatically):
+
+```bash
+pkill -f "google-workspace-mcp/server.py"
+```
+
+---
+
+## File locations
+
+| File | Purpose |
+|---|---|
+| `client_secret.json` | OAuth client credentials from Google Console (gitignored) |
+| `~/.gw-mcp/credentials.json` | Copy of client secret used by the server |
+| `~/.gw-mcp/token.json` | OAuth access + refresh token (written by `auth_setup.py`) |
 
 ---
 

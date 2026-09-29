@@ -17,6 +17,7 @@ import tools_contacts
 import tools_slides
 import tools_forms
 import tools_meet
+import tools_places
 
 mcp = FastMCP("google_workspace_mcp")
 
