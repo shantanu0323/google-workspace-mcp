@@ -98,7 +98,7 @@ pkill -f "google-workspace-mcp/server.py"
 
 ---
 
-## Tools (117 total)
+## Tools (119 total)
 
 ### Gmail (22)
 - `gmail_search` — search with Gmail query syntax
@@ -232,17 +232,48 @@ pkill -f "google-workspace-mcp/server.py"
 - `forms_move_question` — reorder questions
 - `forms_update_settings` — update form settings
 
-### Maps (5) — needs `GOOGLE_MAPS_API_KEY`
-- `places_search` — find places: id, address, coordinates, Maps link, opening hours
-- `maps_route_matrix` — travel times between all places (walk / public transport / drive)
-- `maps_transit_directions` — public transport lines, stops and scheduled times
+### Maps (7) — needs `GOOGLE_MAPS_API_KEY`
+- `places_search` — find places: address, coordinates, Maps link (OpenStreetMap first, Google fallback)
+- `places_opening_hours` — weekly opening hours from Google
+- `maps_route_matrix` — travel times between all places (walk / public transport via Google, drive via OSRM)
+- `maps_transit_directions` — public transport lines, stops and scheduled local times
 - `maps_optimize_route` — best visiting order for a day, picks walk / public transport / taxi per leg
+- `maps_usage` — month-to-date Google usage against the free allowance
 - `maps_export_kml` — KML file for Google My Maps
+
+#### Setup
 
 The Maps tools use an API key instead of OAuth:
 1. Google Cloud Console → **APIs & Services → Library** → enable **Routes API** and **Places API (New)** (billing must be on; personal use fits the free monthly allowance).
 2. **Credentials → Create credentials → API key**, then restrict it to those two APIs.
 3. `cp .env.example .env` and put the key after `GOOGLE_MAPS_API_KEY=` (`.env` is gitignored), or set it in the MCP's `env`.
+
+#### Staying inside the free allowance
+
+| Data | Source | Google SKU (free/month) |
+|---|---|---|
+| Coordinates | OpenStreetMap Nominatim; Google only if OSM finds nothing or `source="google"` | Text Search Pro (5,000) |
+| Opening hours | Google: free IDs-only search, then Place Details | Place Details Enterprise (1,000) |
+| Walking | Google real routes, only legs a route can use | Route Matrix Essentials (10,000 elements) |
+| Public transport (times) | Google, only legs over 20 min on foot | Route Matrix Essentials |
+| Public transport (lines/stops) | Google, only legs you ask about | Compute Routes Essentials (10,000) |
+| Driving / taxi | OSRM (free), free-flow time × 1.3 | — |
+
+No request uses traffic-aware routing or other Pro/Enterprise route features.
+
+- **Spending guard:** every Google call is counted per SKU per month in `~/.gw-mcp/maps_usage.json`. A call that would go past **50%** of a SKU's free allowance is refused before anything is sent. Change the share with `MAPS_GUARD_FRACTION` (e.g. `0.8`). Check use with `maps_usage`.
+- **Cache:** results are kept in `~/.gw-mcp/maps_cache/` for 30 days (Google's caching limit), so re-runs cost nothing.
+- **Dry run:** `maps_optimize_route(..., dry_run=True)` shows how many Google calls a run would use without sending any.
+- **OSRM** uses the free public server (`router.project-osrm.org`, fair use). Point `OSRM_URL` at your own instance if needed. If it's down, the tools return an error; they never fall back to Google for driving.
+- Tests: `uv run python -m unittest test_maps` (offline, no API calls).
+
+#### Account safety net (do once in Cloud Console)
+
+The local guard can't see usage from other machines or bugs outside this code. Add Google-side limits too:
+
+1. **Budget alert:** **Billing → Budgets & alerts → Create budget** → scope: this project, all services → amount **€1** → alert thresholds **50%, 90%, 100%** → email to you. This only emails; it doesn't stop spending.
+2. **Request limits:** **APIs & Services → Routes API → Quotas & System Limits**. For each quota that has a per-day variant (per-minute otherwise), click **Edit** and set a low value, e.g. Compute Routes **300/day**, Compute Route Matrix elements **600/day**. Do the same under **Places API (New)**: Search Text **100/day**, Get Place **50/day**. If only per-minute quotas are shown, set them to about **60/min**, which still stops a runaway loop quickly.
+3. **Key restriction check:** **Credentials → your Maps key → API restrictions** lists only Routes API and Places API (New).
 
 ---
 

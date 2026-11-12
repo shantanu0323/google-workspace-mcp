@@ -1,26 +1,43 @@
-"""Google Maps tools — place search, travel times, transit directions, route ordering, KML export.
+"""Google Maps tools — place search, opening hours, travel times, transit directions,
+route ordering, KML export.
 
-Uses the Places API (New) and Routes API with an API key (not OAuth).
-The key is read from GOOGLE_MAPS_API_KEY, either from the environment or from
-the gitignored .env file next to this module.
+Cost rules (see maps_budget.py for the spending guard and cache):
+- Coordinates: OpenStreetMap (Nominatim, free) first; Google Text Search Pro only as fallback.
+- Opening hours: Google Place Details Enterprise, looked up via a free IDs-only Text Search.
+- Walking and public transport times: Google Routes, Essentials tier only (no traffic).
+- Driving / taxi times: OSRM (free, OpenStreetMap) × a city factor. Google is never
+  used for driving.
+
+The Google key is read from GOOGLE_MAPS_API_KEY, either from the environment or
+from the gitignored .env file next to this module.
 """
 
 import itertools
 import json
 import os
+import threading
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
+import maps_budget as budget
+
+PLACES_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
+PLACES_DETAILS_URL = "https://places.googleapis.com/v1/places/"
 MATRIX_URL = "https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix"
 ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
+NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+OSRM_URL = os.environ.get("OSRM_URL", "https://router.project-osrm.org")
+USER_AGENT = "google-workspace-mcp/0.1 (personal trip planning)"
 
 MODES = ("WALK", "TRANSIT", "DRIVE")
 TRANSIT_VEHICLES = ("BUS", "SUBWAY", "TRAIN", "LIGHT_RAIL", "RAIL")
 BRUTE_FORCE_LIMIT = 8
+DEFAULT_TAXI_TIME_FACTOR = 1.3
 
 
 # ── Plumbing ─────────────────────────────────────────────────────────────────
@@ -42,33 +59,63 @@ def _api_key() -> str:
     )
 
 
-def _post(url: str, body: dict, field_mask: str):
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode(),
-        headers={
-            "Content-Type": "application/json",
-            "X-Goog-Api-Key": _api_key(),
-            "X-Goog-FieldMask": field_mask,
-        },
-        method="POST",
-    )
+def _http_json(req: urllib.request.Request, label: str):
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read() or b"{}")
     except urllib.error.HTTPError as e:
         detail = e.read().decode(errors="replace")
-        raise RuntimeError(f"Google Maps API error {e.code}: {detail}") from None
+        raise RuntimeError(f"{label} error {e.code}: {detail}") from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"{label} unreachable: {e.reason}") from None
+
+
+def _google(url: str, field_mask: str, body: dict | None = None):
+    headers = {"X-Goog-Api-Key": _api_key(), "X-Goog-FieldMask": field_mask}
+    if body is None:
+        req = urllib.request.Request(url, headers=headers, method="GET")
+    else:
+        headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(
+            url, data=json.dumps(body).encode(), headers=headers, method="POST"
+        )
+    return _http_json(req, "Google Maps API")
+
+
+_nominatim_lock = threading.Lock()
+_nominatim_last = 0.0
+
+
+def _nominatim(query: str, limit: int):
+    global _nominatim_last
+    params = urllib.parse.urlencode(
+        {"q": query, "format": "jsonv2", "limit": limit, "addressdetails": 0}
+    )
+    with _nominatim_lock:
+        # Nominatim usage policy: max 1 request per second.
+        wait = 1.05 - (time.monotonic() - _nominatim_last)
+        if wait > 0:
+            time.sleep(wait)
+        req = urllib.request.Request(
+            f"{NOMINATIM_URL}?{params}", headers={"User-Agent": USER_AGENT}
+        )
+        try:
+            return _http_json(req, "Nominatim")
+        finally:
+            _nominatim_last = time.monotonic()
+
+
+def _latlng(p: dict) -> tuple[float, float]:
+    if p.get("lat") is None or p.get("lng") is None:
+        raise ValueError(
+            f"Place {p.get('name', p)} needs lat and lng (use places_search)."
+        )
+    return round(float(p["lat"]), 5), round(float(p["lng"]), 5)
 
 
 def _waypoint(p: dict) -> dict:
-    if p.get("place_id"):
-        return {"placeId": p["place_id"]}
-    return {
-        "location": {
-            "latLng": {"latitude": float(p["lat"]), "longitude": float(p["lng"])}
-        }
-    }
+    lat, lng = _latlng(p)
+    return {"location": {"latLng": {"latitude": lat, "longitude": lng}}}
 
 
 def _seconds(duration: str | None) -> int | None:
@@ -76,7 +123,7 @@ def _seconds(duration: str | None) -> int | None:
     return int(duration.rstrip("s")) if duration else None
 
 
-def _minutes(seconds: int | None) -> int | None:
+def _minutes(seconds: float | None) -> int | None:
     return None if seconds is None else round(seconds / 60)
 
 
@@ -99,102 +146,259 @@ def _local_time(rfc3339: str | None) -> str:
         return rfc3339
 
 
+def _maps_search_url(name: str, lat=None, lng=None) -> str:
+    q = name if lat is None else f"{name} {lat},{lng}"
+    return "https://www.google.com/maps/search/?api=1&query=" + urllib.parse.quote(q)
+
+
 # ── Place search ─────────────────────────────────────────────────────────────
 
 
-def places_search(query: str, max_results: int = 3, language: str = "en") -> str:
-    """Find places by text and return id, address, coordinates, Maps link and opening hours."""
-    fields = ",".join(
-        f"places.{f}"
-        for f in (
-            "id",
-            "displayName",
-            "formattedAddress",
-            "location",
-            "googleMapsUri",
-            "regularOpeningHours.weekdayDescriptions",
-            "types",
+def places_search(
+    query: str, max_results: int = 3, language: str = "en", source: str = "auto"
+) -> str:
+    """Find places by text. source: auto (OSM first, Google if OSM finds nothing),
+    osm, or google."""
+    source = source.lower()
+    if source not in ("auto", "osm", "google"):
+        raise ValueError("source must be auto, osm or google")
+
+    if source in ("auto", "osm"):
+        key = {"q": query, "n": max_results}
+        results = budget.cache_get("osm_search", key)
+        cached = results is not None
+        if not cached:
+            results = [
+                {
+                    "source": "osm",
+                    "name": r.get("name") or r.get("display_name", "").split(",")[0],
+                    "address": r.get("display_name", ""),
+                    "lat": float(r["lat"]),
+                    "lng": float(r["lon"]),
+                    "maps_url": _maps_search_url(
+                        r.get("name") or query, r["lat"], r["lon"]
+                    ),
+                    "osm_type": r.get("category", ""),
+                }
+                for r in _nominatim(query, max_results)
+            ]
+            budget.cache_put("osm_search", key, results)
+        if results or source == "osm":
+            return json.dumps(
+                {"source": "osm", "cached": cached, "results": results},
+                indent=2,
+                ensure_ascii=False,
+            )
+
+    key = {"q": query, "n": max_results, "lang": language}
+    results = budget.cache_get("google_search", key)
+    cached = results is not None
+    if not cached:
+        budget.charge("text_search_pro", 1)
+        fields = "places.id,places.displayName,places.formattedAddress,places.location,places.googleMapsUri"
+        data = _google(
+            PLACES_SEARCH_URL,
+            fields,
+            {"textQuery": query, "pageSize": max_results, "languageCode": language},
         )
+        results = []
+        for p in data.get("places", []):
+            loc = p.get("location", {})
+            results.append(
+                {
+                    "source": "google",
+                    "place_id": p.get("id"),
+                    "name": p.get("displayName", {}).get("text", ""),
+                    "address": p.get("formattedAddress", ""),
+                    "lat": loc.get("latitude"),
+                    "lng": loc.get("longitude"),
+                    "maps_url": p.get("googleMapsUri", ""),
+                }
+            )
+        budget.cache_put("google_search", key, results)
+    return json.dumps(
+        {"source": "google", "cached": cached, "results": results},
+        indent=2,
+        ensure_ascii=False,
     )
-    data = _post(
-        PLACES_URL,
-        {"textQuery": query, "pageSize": max_results, "languageCode": language},
-        fields,
-    )
-    results = []
-    for p in data.get("places", []):
-        loc = p.get("location", {})
-        results.append(
-            {
-                "place_id": p.get("id"),
-                "name": p.get("displayName", {}).get("text", ""),
-                "address": p.get("formattedAddress", ""),
-                "lat": loc.get("latitude"),
-                "lng": loc.get("longitude"),
-                "maps_url": p.get("googleMapsUri", ""),
-                "opening_hours": p.get("regularOpeningHours", {}).get(
-                    "weekdayDescriptions", []
-                ),
-                "types": p.get("types", []),
-            }
+
+
+def places_opening_hours(name: str, lat: float, lng: float, place_id: str = "") -> str:
+    """Weekly opening hours from Google. Finds the place_id with a free IDs-only search
+    near lat/lng if none is given; the hours lookup itself is Place Details Enterprise."""
+    if not place_id:
+        key = {"name": name, "lat": round(lat, 4), "lng": round(lng, 4)}
+        place_id = budget.cache_get("place_id", key)
+        if not place_id:
+            budget.charge("text_search_ids_only", 1)
+            data = _google(
+                PLACES_SEARCH_URL,
+                "places.id",
+                {
+                    "textQuery": name,
+                    "pageSize": 1,
+                    "locationBias": {
+                        "circle": {
+                            "center": {"latitude": lat, "longitude": lng},
+                            "radius": 500.0,
+                        }
+                    },
+                },
+            )
+            places = data.get("places", [])
+            if not places:
+                return json.dumps({"name": name, "found": False, "opening_hours": []})
+            place_id = places[0]["id"]
+            budget.cache_put("place_id", key, place_id)
+
+    hours = budget.cache_get("hours", place_id)
+    cached = hours is not None
+    if not cached:
+        budget.charge("place_details_enterprise", 1)
+        data = _google(
+            PLACES_DETAILS_URL + urllib.parse.quote(place_id),
+            "displayName,regularOpeningHours.weekdayDescriptions",
         )
-    return json.dumps(results, indent=2, ensure_ascii=False)
+        hours = {
+            "google_name": data.get("displayName", {}).get("text", ""),
+            "opening_hours": data.get("regularOpeningHours", {}).get(
+                "weekdayDescriptions", []
+            ),
+        }
+        budget.cache_put("hours", place_id, hours)
+    return json.dumps(
+        {"name": name, "place_id": place_id, "found": True, "cached": cached, **hours},
+        indent=2,
+        ensure_ascii=False,
+    )
 
 
-# ── Travel time matrix ───────────────────────────────────────────────────────
+# ── Travel times ─────────────────────────────────────────────────────────────
 
 
-def _matrix(
-    points: list[dict], mode: str, departure_time: str = ""
-) -> list[list[int | None]]:
-    body = {
-        "origins": [{"waypoint": _waypoint(p)} for p in points],
-        "destinations": [{"waypoint": _waypoint(p)} for p in points],
-        "travelMode": mode,
+def _pair_key(mode: str, a: dict, b: dict, departure: str):
+    return {"m": mode, "a": _latlng(a), "b": _latlng(b), "t": departure}
+
+
+def _google_pairs(
+    points: list[dict], pairs: list[tuple[int, int]], mode: str, departure: str = ""
+) -> tuple[dict, dict]:
+    """Seconds per (i, j) for WALK or TRANSIT, using the cache and only paying for
+    missing pairs. Returns (seconds_by_pair, stats)."""
+    dep = departure if mode == "TRANSIT" else ""
+    result, missing = {}, {}
+    for i, j in pairs:
+        hit = budget.cache_get("pair", _pair_key(mode, points[i], points[j], dep))
+        if hit is not None:
+            result[(i, j)] = hit["s"]
+        else:
+            missing.setdefault(i, []).append(j)
+
+    paid = sum(len(js) for js in missing.values())
+    if paid:
+        # Check the whole batch up front so a day is never half-fetched.
+        budget.charge("route_matrix_essentials", paid)
+    for i, js in missing.items():
+        body = {
+            "origins": [{"waypoint": _waypoint(points[i])}],
+            "destinations": [{"waypoint": _waypoint(points[j])} for j in js],
+            "travelMode": mode,
+        }
+        if dep:
+            body["departureTime"] = dep
+        data = _google(MATRIX_URL, "destinationIndex,duration,condition", body)
+        for el in data if isinstance(data, list) else []:
+            j = js[el.get("destinationIndex", 0)]
+            sec = (
+                _seconds(el.get("duration"))
+                if el.get("condition") == "ROUTE_EXISTS"
+                else None
+            )
+            result[(i, j)] = sec
+            budget.cache_put(
+                "pair", _pair_key(mode, points[i], points[j], dep), {"s": sec}
+            )
+    return result, {"cached": len(pairs) - paid, "paid_elements": paid}
+
+
+def _osrm_drive(
+    points: list[dict], pairs: list[tuple[int, int]], factor: float
+) -> tuple[dict, dict]:
+    """Free-flow driving seconds from OSRM, multiplied by `factor` for city traffic."""
+    result, missing = {}, []
+    for i, j in pairs:
+        hit = budget.cache_get("pair", _pair_key("OSRM", points[i], points[j], ""))
+        if hit is not None:
+            result[(i, j)] = hit["s"]
+        else:
+            missing.append((i, j))
+    if missing:
+        idx = sorted({k for p in missing for k in p})
+        pos = {k: n for n, k in enumerate(idx)}
+        coords = ";".join(
+            f"{_latlng(points[k])[1]},{_latlng(points[k])[0]}" for k in idx
+        )
+        sources = ";".join(str(pos[i]) for i in sorted({i for i, _ in missing}))
+        dests = ";".join(str(pos[j]) for j in sorted({j for _, j in missing}))
+        src_list = sorted({i for i, _ in missing})
+        dst_list = sorted({j for _, j in missing})
+        url = (
+            f"{OSRM_URL}/table/v1/driving/{coords}"
+            f"?annotations=duration&sources={sources}&destinations={dests}"
+        )
+        data = _http_json(
+            urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), "OSRM"
+        )
+        if data.get("code") != "Ok":
+            raise RuntimeError(
+                f"OSRM error: {data.get('code')} {data.get('message', '')}"
+            )
+        for si, i in enumerate(src_list):
+            for di, j in enumerate(dst_list):
+                if i == j:
+                    continue
+                sec = data["durations"][si][di]
+                budget.cache_put(
+                    "pair", _pair_key("OSRM", points[i], points[j], ""), {"s": sec}
+                )
+                if (i, j) in missing:
+                    result[(i, j)] = sec
+    scaled = {k: (None if v is None else v * factor) for k, v in result.items()}
+    return scaled, {
+        "source": "osrm",
+        "factor": factor,
+        "cached": len(pairs) - len(missing),
     }
-    if mode == "DRIVE":
-        body["routingPreference"] = (
-            "TRAFFIC_AWARE" if departure_time else "TRAFFIC_UNAWARE"
-        )
-    if departure_time and mode in ("DRIVE", "TRANSIT"):
-        body["departureTime"] = departure_time
-    data = _post(MATRIX_URL, body, "originIndex,destinationIndex,duration,condition")
-    n = len(points)
-    grid: list[list[int | None]] = [
-        [0 if i == j else None for j in range(n)] for i in range(n)
-    ]
-    for el in data if isinstance(data, list) else []:
-        i, j = el.get("originIndex", 0), el.get("destinationIndex", 0)
-        if i != j and el.get("condition") == "ROUTE_EXISTS":
-            grid[i][j] = _seconds(el.get("duration"))
-    return grid
 
 
 def maps_route_matrix(
-    places: list[dict], mode: str = "TRANSIT", departure_time: str = ""
+    places: list[dict],
+    mode: str = "WALK",
+    departure_time: str = "",
+    taxi_time_factor: float = DEFAULT_TAXI_TIME_FACTOR,
 ) -> str:
     """Travel time in minutes between every pair of places for one mode."""
     mode = mode.upper()
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
-    if mode == "TRANSIT" and len(places) > 10:
-        raise ValueError("TRANSIT matrix supports at most 10 places per call")
-    grid = _matrix(places, mode, departure_time)
+    n = len(places)
+    pairs = [(i, j) for i in range(n) for j in range(n) if i != j]
+    if mode == "DRIVE":
+        secs, stats = _osrm_drive(places, pairs, taxi_time_factor)
+    else:
+        secs, stats = _google_pairs(places, pairs, mode, departure_time)
     names = [p.get("name", str(i)) for i, p in enumerate(places)]
-    rows = []
-    for i, row in enumerate(grid):
-        for j, sec in enumerate(row):
-            if i != j:
-                rows.append(
-                    {
-                        "from": names[i],
-                        "to": names[j],
-                        "minutes": _minutes(sec),
-                        "route_exists": sec is not None,
-                    }
-                )
+    legs = [
+        {
+            "from": names[i],
+            "to": names[j],
+            "minutes": _minutes(secs.get((i, j))),
+            "route_exists": secs.get((i, j)) is not None,
+        }
+        for i, j in pairs
+    ]
     return json.dumps(
-        {"mode": mode, "departure_time": departure_time, "legs": rows},
+        {"mode": mode, "departure_time": departure_time, "usage": stats, "legs": legs},
         indent=2,
         ensure_ascii=False,
     )
@@ -238,6 +442,11 @@ def maps_transit_directions(
     if prefs:
         body["transitPreferences"] = prefs
 
+    cached = budget.cache_get("transit", body)
+    if cached is not None:
+        return json.dumps({**cached, "cached": True}, indent=2, ensure_ascii=False)
+
+    budget.charge("compute_routes_essentials", 1)
     fields = ",".join(
         (
             "routes.duration",
@@ -248,7 +457,7 @@ def maps_transit_directions(
             "routes.legs.steps.transitDetails",
         )
     )
-    data = _post(ROUTES_URL, body, fields)
+    data = _google(ROUTES_URL, fields, body)
 
     routes = []
     for r in data.get("routes", []):
@@ -298,15 +507,16 @@ def maps_transit_directions(
                 "steps": steps,
             }
         )
-    if not routes:
-        return json.dumps(
-            {
-                "routes": [],
-                "note": "No public transport route found for this "
-                "time. Timetables may not be published yet for this date.",
-            }
-        )
-    return json.dumps({"routes": routes}, indent=2, ensure_ascii=False)
+    if routes:
+        result = {"routes": routes}
+    else:
+        result = {
+            "routes": [],
+            "note": "No public transport route found for this time. "
+            "Timetables may not be published yet for this date.",
+        }
+    budget.cache_put("transit", body, result)
+    return json.dumps({**result, "cached": False}, indent=2, ensure_ascii=False)
 
 
 # ── Route ordering ───────────────────────────────────────────────────────────
@@ -406,6 +616,17 @@ def _two_opt(order, cost):
     return best
 
 
+def _needed_pairs(n: int) -> list[tuple[int, int]]:
+    """Legs that can appear in a route: start → place, place → place, place → end.
+    Start → end only when there are no places."""
+    if n == 2:
+        return [(0, 1)]
+    middle = range(1, n - 1)
+    origins = [0, *middle]
+    dests = [*middle, n - 1]
+    return [(i, j) for i in origins for j in dests if i != j and (i, j) != (0, n - 1)]
+
+
 def maps_optimize_route(
     start: dict,
     places: list[dict],
@@ -415,13 +636,17 @@ def maps_optimize_route(
     utc_offset_hours: float = 0,
     end_by: str = "",
     rules: dict = None,
+    dry_run: bool = False,
 ) -> str:
     """Order places to minimise travel time, choosing walk / transit / taxi per leg."""
     rules = rules or {}
     end = end or start
     points = [start] + places + [end]
-    if len(points) > 10:
+    n = len(points)
+    if n > 10:
         raise ValueError("At most 8 places per day (10 points incl. start and end).")
+    max_walk = rules.get("max_walk_minutes", 20)
+    factor = rules.get("taxi_time_factor", DEFAULT_TAXI_TIME_FACTOR)
 
     departure = ""
     if date:
@@ -430,24 +655,60 @@ def maps_optimize_route(
             "%Y-%m-%dT%H:%M:%SZ"
         )
 
-    grids = {}
-    for mode in MODES:
-        try:
-            grids[mode] = _matrix(points, mode, departure if mode != "WALK" else "")
-        except RuntimeError as e:
-            if mode == "WALK":
-                raise
-            grids[mode] = [[None] * len(points) for _ in points]
-            grids[f"{mode}_error"] = str(e)
+    pairs = _needed_pairs(n)
 
-    n = len(points)
+    if dry_run:
+        walk_missing = [
+            p
+            for p in pairs
+            if not budget.cache_has(
+                "pair", _pair_key("WALK", points[p[0]], points[p[1]], "")
+            )
+        ]
+        transit_missing = [
+            p
+            for p in pairs
+            if not budget.cache_has(
+                "pair", _pair_key("TRANSIT", points[p[0]], points[p[1]], departure)
+            )
+        ]
+        return json.dumps(
+            {
+                "dry_run": True,
+                "legs_considered": len(pairs),
+                "google_route_matrix_elements": {
+                    "walk": len(walk_missing),
+                    "transit_at_most": len(transit_missing),
+                    "note": "Transit is only fetched for legs over "
+                    f"{max_walk} min on foot, so the real number is usually lower.",
+                },
+                "driving": "OSRM (free)",
+                "usage_so_far": budget.usage_report(),
+            },
+            indent=2,
+        )
+
+    walk, walk_stats = _google_pairs(points, pairs, "WALK")
+    far = [p for p in pairs if walk.get(p) is None or walk[p] / 60 > max_walk]
+    transit, transit_stats = ({}, {"cached": 0, "paid_elements": 0})
+    warnings = {}
+    if far:
+        if departure:
+            transit, transit_stats = _google_pairs(points, far, "TRANSIT", departure)
+        else:
+            warnings["transit"] = "No date given, so public transport was not checked."
+    drive, drive_stats = ({}, {"source": "osrm", "factor": factor, "cached": 0})
+    if far:
+        drive, drive_stats = _osrm_drive(points, far, factor)
+
     leg = [[("NONE", None)] * n for _ in range(n)]
-    for i in range(n):
-        for j in range(n):
-            if i != j:
-                leg[i][j] = _choose_mode(
-                    *(_minutes(grids[m][i][j]) for m in MODES), rules
-                )
+    for i, j in pairs:
+        leg[i][j] = _choose_mode(
+            _minutes(walk.get((i, j))),
+            _minutes(transit.get((i, j))),
+            _minutes(drive.get((i, j))),
+            rules,
+        )
 
     stops = [dict(p) for p in points]
     for s in stops:
@@ -466,10 +727,10 @@ def maps_optimize_route(
         ok, travel, wait, _ = _simulate(order, stops, leg, start_min, end_fixed)
         return (0 if ok else 1, travel, wait)
 
-    if len(middle) <= BRUTE_FORCE_LIMIT:
-        best = min(
-            (list(o) for o in itertools.permutations(middle)), key=score, default=[]
-        )
+    if len(middle) <= 1:
+        best, method = middle, "single"
+    elif len(middle) <= BRUTE_FORCE_LIMIT:
+        best = min((list(o) for o in itertools.permutations(middle)), key=score)
         method = "exhaustive"
     else:
         best = _two_opt(middle, score)
@@ -497,7 +758,9 @@ def maps_optimize_route(
         i = 0 if k == 0 else timeline[k - 1]["stop"]
         j = timeline[k]["stop"]
         raw_minutes[f"{points[i].get('name', i)} → {points[j].get('name', j)}"] = {
-            m.lower(): _minutes(grids[m][i][j]) for m in MODES
+            "walk": _minutes(walk.get((i, j))),
+            "transit": _minutes(transit.get((i, j))),
+            "taxi": _minutes(drive.get((i, j))),
         }
 
     result = {
@@ -509,18 +772,26 @@ def maps_optimize_route(
         "minutes_saved_vs_input_order": (given_travel - travel) if given_ok else None,
         "schedule": schedule,
         "leg_options_minutes": raw_minutes,
-        "transit_times_based_on": departure
-        or "no departure time (timetable not applied)",
+        "transit_times_based_on": departure or "not checked (no date)",
+        "taxi_times": f"OSRM free-flow × {factor}",
+        "usage": {"walk": walk_stats, "transit": transit_stats, "drive": drive_stats},
     }
-    errors = {k: v for k, v in grids.items() if k.endswith("_error")}
-    if errors:
-        result["warnings"] = errors
+    if warnings:
+        result["warnings"] = warnings
     if not ok:
         result["note"] = (
             "No order meets every fixed time / opening window. The schedule shows "
             "the least-bad order; check which stop runs late."
         )
     return json.dumps(result, indent=2, ensure_ascii=False)
+
+
+# ── Usage ────────────────────────────────────────────────────────────────────
+
+
+def maps_usage() -> str:
+    """Month-to-date Google Maps usage per SKU against the guard and free allowance."""
+    return json.dumps(budget.usage_report(), indent=2)
 
 
 # ── KML export ───────────────────────────────────────────────────────────────

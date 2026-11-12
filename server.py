@@ -1055,22 +1055,35 @@ def forms_update_settings(
 
 
 # ── Maps (API key, not OAuth) ────────────────────────────────────────────────
-# Places are dicts: {"name", "lat", "lng"} or {"name", "place_id"}.
+# Places are dicts with "name", "lat", "lng" (from places_search).
 # Times are RFC 3339 UTC, e.g. "2026-10-25T07:30:00Z".
+# Google calls are capped at 50% of each free monthly allowance (see maps_usage).
 
 
 @mcp.tool()
-def places_search(query: str, max_results: int = 3, language: str = "en") -> str:
-    """Search Google Maps places by text, e.g. 'Therme București'. Returns place_id, name, address, lat/lng, Google Maps URL and weekly opening hours."""
-    return tools_places.places_search(query, max_results, language)
+def places_search(
+    query: str, max_results: int = 3, language: str = "en", source: str = "auto"
+) -> str:
+    """Find places by text, e.g. 'Therme București, Bucharest'. Returns name, address, lat/lng and a Google Maps URL.
+    source: auto (free OpenStreetMap first, Google only if OSM finds nothing), osm, or google (use if the OSM match is wrong)."""
+    return tools_places.places_search(query, max_results, language, source)
+
+
+@mcp.tool()
+def places_opening_hours(name: str, lat: float, lng: float, place_id: str = "") -> str:
+    """Weekly opening hours from Google for one place. Uses the scarcest free allowance (1,000/month) — call only for flexible places in a plan. Cached 30 days."""
+    return tools_places.places_opening_hours(name, lat, lng, place_id)
 
 
 @mcp.tool()
 def maps_route_matrix(
-    places: list[dict], mode: str = "TRANSIT", departure_time: str = ""
+    places: list[dict],
+    mode: str = "WALK",
+    departure_time: str = "",
+    taxi_time_factor: float = 1.3,
 ) -> str:
-    """Travel time in minutes between every pair of places. mode: WALK, TRANSIT (public transport, max 10 places) or DRIVE (taxi). departure_time applies timetables/traffic."""
-    return tools_places.maps_route_matrix(places, mode, departure_time)
+    """Travel time in minutes between every pair of places. mode: WALK (Google real routes), TRANSIT (Google public transport; needs departure_time for timetables) or DRIVE (free OSRM free-flow time × taxi_time_factor)."""
+    return tools_places.maps_route_matrix(places, mode, departure_time, taxi_time_factor)
 
 
 @mcp.tool()
@@ -1083,7 +1096,7 @@ def maps_transit_directions(
     preference: str = "",
     alternatives: bool = False,
 ) -> str:
-    """Public transport route with line numbers, direction, boarding/alighting stops, stop count and scheduled departure/arrival times. vehicle_types: BUS, SUBWAY, TRAIN, LIGHT_RAIL, RAIL. preference: LESS_WALKING or FEWER_TRANSFERS. Set departure_time or arrival_time, not both."""
+    """Public transport route with line numbers, direction, boarding/alighting stops, stop count and scheduled local departure/arrival times. vehicle_types: BUS, SUBWAY, TRAIN, LIGHT_RAIL, RAIL. preference: LESS_WALKING or FEWER_TRANSFERS. Set departure_time or arrival_time, not both."""
     return tools_places.maps_transit_directions(
         origin,
         destination,
@@ -1105,14 +1118,23 @@ def maps_optimize_route(
     utc_offset_hours: float = 0,
     end_by: str = "",
     rules: dict = None,
+    dry_run: bool = False,
 ) -> str:
-    """Best visiting order for up to 8 places in one day, from start to end (default: back to start). Picks walk / public transport / taxi per leg from real travel times.
+    """Best visiting order for up to 8 places in one day, from start to end (default: back to start). Picks walk / public transport / taxi per leg.
+    Walking: Google real routes. Public transport: Google, only for legs too long to walk. Taxi: free OSRM × taxi_time_factor.
     Each place may include: stay_minutes (default 60), open / close ('HH:MM'), fixed_time ('HH:MM', must start then).
     start_time is local 'HH:MM'; date 'YYYY-MM-DD' + utc_offset_hours (e.g. 3 for Bucharest summer, 2 winter) apply real timetables. end_by: latest local arrival at end.
-    rules (optional): max_walk_minutes=20, taxi_if_transit_ratio=1.5, taxi_min_saving_minutes=15, transit_buffer_minutes=10, taxi_buffer_minutes=5."""
+    rules (optional): max_walk_minutes=20, taxi_if_transit_ratio=1.5, taxi_min_saving_minutes=15, transit_buffer_minutes=10, taxi_buffer_minutes=5, taxi_time_factor=1.3.
+    dry_run=True: only report how many Google calls this would use."""
     return tools_places.maps_optimize_route(
-        start, places, end, start_time, date, utc_offset_hours, end_by, rules
+        start, places, end, start_time, date, utc_offset_hours, end_by, rules, dry_run
     )
+
+
+@mcp.tool()
+def maps_usage() -> str:
+    """Month-to-date Google Maps usage per billing SKU, with the guard limit (50% of the free allowance) and what's left."""
+    return tools_places.maps_usage()
 
 
 @mcp.tool()
