@@ -266,6 +266,9 @@ def maps_transit_directions(
                     walk_sec = 0
                 line = td.get("transitLine", {})
                 stops = td.get("stopDetails", {})
+                local = td.get("localizedValues", {})
+                dep_local = local.get("departureTime", {})
+                arr_local = local.get("arrivalTime", {})
                 steps.append(
                     {
                         "type": line.get("vehicle", {}).get("type", "TRANSIT"),
@@ -277,8 +280,11 @@ def maps_transit_directions(
                         "headsign": td.get("headsign", ""),
                         "from_stop": stops.get("departureStop", {}).get("name", ""),
                         "to_stop": stops.get("arrivalStop", {}).get("name", ""),
-                        "departs": _local_time(stops.get("departureTime")),
-                        "arrives": _local_time(stops.get("arrivalTime")),
+                        "departs_local": dep_local.get("time", {}).get("text", ""),
+                        "arrives_local": arr_local.get("time", {}).get("text", ""),
+                        "time_zone": dep_local.get("timeZone", ""),
+                        "departs_utc": _local_time(stops.get("departureTime")),
+                        "arrives_utc": _local_time(stops.get("arrivalTime")),
                         "stop_count": td.get("stopCount"),
                         "minutes": _minutes(_seconds(s.get("staticDuration"))),
                     }
