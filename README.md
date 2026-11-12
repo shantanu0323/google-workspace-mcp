@@ -98,7 +98,7 @@ pkill -f "google-workspace-mcp/server.py"
 
 ---
 
-## Tools (112 total)
+## Tools (117 total)
 
 ### Gmail (22)
 - `gmail_search` — search with Gmail query syntax
@@ -231,6 +231,18 @@ pkill -f "google-workspace-mcp/server.py"
 - `forms_delete_question` — delete questions
 - `forms_move_question` — reorder questions
 - `forms_update_settings` — update form settings
+
+### Maps (5) — needs `GOOGLE_MAPS_API_KEY`
+- `places_search` — find places: id, address, coordinates, Maps link, opening hours
+- `maps_route_matrix` — travel times between all places (walk / public transport / drive)
+- `maps_transit_directions` — public transport lines, stops and scheduled times
+- `maps_optimize_route` — best visiting order for a day, picks walk / public transport / taxi per leg
+- `maps_export_kml` — KML file for Google My Maps
+
+The Maps tools use an API key instead of OAuth:
+1. Google Cloud Console → **APIs & Services → Library** → enable **Routes API** and **Places API (New)** (billing must be on; personal use fits the free monthly allowance).
+2. **Credentials → Create credentials → API key**, then restrict it to those two APIs.
+3. `cp .env.example .env` and put the key after `GOOGLE_MAPS_API_KEY=` (`.env` is gitignored), or set it in the MCP's `env`.
 
 ---
 

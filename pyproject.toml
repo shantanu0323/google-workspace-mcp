@@ -1,7 +1,7 @@
 [project]
 name = "google-workspace-mcp"
 version = "0.1.0"
-description = "Custom Google Workspace MCP server — Gmail, Drive, Calendar, Docs, Sheets, Tasks, Contacts, Slides, Forms"
+description = "Custom Google Workspace MCP server — Gmail, Drive, Calendar, Docs, Sheets, Tasks, Contacts, Slides, Forms, Maps"
 requires-python = ">=3.10"
 dependencies = [
     "mcp[cli]>=1.0.0",
