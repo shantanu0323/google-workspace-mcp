@@ -5,19 +5,21 @@ Usage:
     uv run auth_setup.py
     uv run auth_setup.py --client-secrets ~/Downloads/client_secret.json
 
-Opens a browser for Google OAuth, saves the token to ~/.gw-mcp/token.json.
+Opens a browser for Google OAuth, saves the token to ~/.gw-mcp/token.json
+(or $GW_TOKEN_DIR/token.json when GW_TOKEN_DIR is set).
 Re-run any time the token is revoked or the MCP server reports auth errors.
 """
 
 import argparse
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
 
 from google_auth_oauthlib.flow import InstalledAppFlow
 
-TOKEN_DIR = Path.home() / ".gw-mcp"
+TOKEN_DIR = Path(os.environ.get("GW_TOKEN_DIR", Path.home() / ".gw-mcp")).expanduser()
 TOKEN_FILE = TOKEN_DIR / "token.json"
 CREDS_FILE = TOKEN_DIR / "credentials.json"
 
@@ -43,7 +45,7 @@ def main():
         "--client-secrets",
         metavar="PATH",
         help="Path to client_secret_*.json downloaded from Google Cloud Console. "
-             "Copies it to ~/.gw-mcp/credentials.json and uses it for auth.",
+             f"Copies it to {TOKEN_DIR}/credentials.json and uses it for auth.",
     )
     args = parser.parse_args()
 
@@ -63,7 +65,7 @@ def main():
             f"Error: no credentials file found at {CREDS_FILE}\n"
             "Either:\n"
             "  1. Run with --client-secrets /path/to/client_secret.json\n"
-            "  2. Manually place your credentials.json at ~/.gw-mcp/credentials.json",
+            f"  2. Manually place your credentials.json at {CREDS_FILE}",
             file=sys.stderr,
         )
         sys.exit(1)

@@ -3,6 +3,7 @@ Google OAuth2 authentication and service builder.
 Handles OAuth flow, token storage, token refresh, and building Google API service objects.
 """
 
+import os
 from pathlib import Path
 from google.oauth2.credentials import Credentials
 from google.auth.exceptions import RefreshError
@@ -10,7 +11,8 @@ from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 
 # Where tokens get stored
-TOKEN_DIR = Path.home() / ".gw-mcp"
+# Override with GW_TOKEN_DIR to run one server instance per Google account
+TOKEN_DIR = Path(os.environ.get("GW_TOKEN_DIR", Path.home() / ".gw-mcp")).expanduser()
 TOKEN_FILE = TOKEN_DIR / "token.json"
 CREDS_FILE = TOKEN_DIR / "credentials.json"
 
@@ -37,7 +39,7 @@ _service_cache: dict = {}
 _REAUTH_MSG = (
     "Run auth setup from a terminal, then restart the MCP server:\n"
     "  cd /Users/spramanik/Projects/google-workspace-mcp\n"
-    "  uv run auth_setup.py"
+    f"  GW_TOKEN_DIR={TOKEN_DIR} uv run auth_setup.py"
 )
 
 

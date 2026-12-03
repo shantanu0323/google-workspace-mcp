@@ -96,6 +96,8 @@ pkill -f "google-workspace-mcp/server.py"
 | `~/.gw-mcp/credentials.json` | Copy of client secret used by the server |
 | `~/.gw-mcp/token.json` | OAuth access + refresh token (written by `auth_setup.py`) |
 
+Set `GW_TOKEN_DIR` (e.g. `~/.gw-mcp-priyanka`) on both `auth_setup.py` and the server to use a different Google account. Run one server instance per account.
+
 ---
 
 ## Tools (119 total)
