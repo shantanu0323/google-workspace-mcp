@@ -98,6 +98,8 @@ pkill -f "google-workspace-mcp/server.py"
 
 Set `GW_TOKEN_DIR` (e.g. `~/.gw-mcp-priyanka`) on both `auth_setup.py` and the server to use a different Google account. Run one server instance per account.
 
+Set `GW_ENABLED_MODULES` (comma-separated, e.g. `gmail` or `gmail,calendar`) on the server to expose only specific modules. Valid values: `gmail`, `calendar`, `meet`, `drive`, `docs`, `sheets`, `tasks`, `contacts`, `slides`, `forms`, `maps`. Unset enables all modules.
+
 ---
 
 ## Tools (119 total)

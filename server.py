@@ -4,45 +4,119 @@ Full access to Gmail, Drive, Calendar, Docs, Sheets, Slides, Forms, Tasks, Conta
 Built with FastMCP. Uses your own Google Cloud OAuth credentials.
 """
 
+import os
+
 from mcp.server.fastmcp import FastMCP
 
-# Import all tool modules
-import tools_gmail
-import tools_calendar
-import tools_drive
-import tools_docs
-import tools_sheets
-import tools_tasks
-import tools_contacts
-import tools_slides
-import tools_forms
-import tools_meet
-import tools_places
+ALL_MODULES = frozenset(
+    {
+        "gmail",
+        "calendar",
+        "meet",
+        "drive",
+        "docs",
+        "sheets",
+        "tasks",
+        "contacts",
+        "slides",
+        "forms",
+        "maps",
+    }
+)
+
+_PREFIX_TO_MODULE = {
+    "gmail": "gmail",
+    "calendar": "calendar",
+    "meet": "meet",
+    "drive": "drive",
+    "docs": "docs",
+    "sheets": "sheets",
+    "tasks": "tasks",
+    "contacts": "contacts",
+    "slides": "slides",
+    "forms": "forms",
+    "places": "maps",
+    "maps": "maps",
+}
+
+
+def _parse_enabled_modules() -> frozenset[str]:
+    raw = os.environ.get("GW_ENABLED_MODULES", "").strip()
+    if not raw:
+        return ALL_MODULES
+    requested = frozenset(m.strip().lower() for m in raw.split(",") if m.strip())
+    unknown = requested - ALL_MODULES
+    if unknown:
+        raise ValueError(
+            f"Unknown GW_ENABLED_MODULES: {', '.join(sorted(unknown))}. "
+            f"Valid modules: {', '.join(sorted(ALL_MODULES))}"
+        )
+    return requested
+
+
+ENABLED_MODULES = _parse_enabled_modules()
+
+# Import enabled tool modules
+if "gmail" in ENABLED_MODULES:
+    import tools_gmail
+if "calendar" in ENABLED_MODULES:
+    import tools_calendar
+if "drive" in ENABLED_MODULES:
+    import tools_drive
+if "docs" in ENABLED_MODULES:
+    import tools_docs
+if "sheets" in ENABLED_MODULES:
+    import tools_sheets
+if "tasks" in ENABLED_MODULES:
+    import tools_tasks
+if "contacts" in ENABLED_MODULES:
+    import tools_contacts
+if "slides" in ENABLED_MODULES:
+    import tools_slides
+if "forms" in ENABLED_MODULES:
+    import tools_forms
+if "meet" in ENABLED_MODULES:
+    import tools_meet
+if "maps" in ENABLED_MODULES:
+    import tools_places
 
 mcp = FastMCP("google_workspace_mcp")
+
+
+def _tool():
+    """Register an MCP tool only when its module is in ENABLED_MODULES."""
+
+    def decorator(fn):
+        prefix = fn.__name__.split("_", 1)[0]
+        if _PREFIX_TO_MODULE[prefix] in ENABLED_MODULES:
+            return mcp.tool()(fn)
+        return fn
+
+    return decorator
+
 
 # ── Gmail ────────────────────────────────────────────────────────────────────
 
 
-@mcp.tool()
+@_tool()
 def gmail_search(query: str = "", max_results: int = 20) -> str:
     """Search Gmail messages. Uses Gmail query syntax: 'is:unread', 'from:user@example.com', 'subject:meeting has:attachment', 'after:2026/01/01', etc. Empty query returns recent messages."""
     return tools_gmail.gmail_search(query, max_results)
 
 
-@mcp.tool()
+@_tool()
 def gmail_read_message(message_id: str) -> str:
     """Read the full content of a Gmail message by its ID."""
     return tools_gmail.gmail_read_message(message_id)
 
 
-@mcp.tool()
+@_tool()
 def gmail_read_thread(thread_id: str) -> str:
     """Read all messages in a Gmail thread by its thread ID."""
     return tools_gmail.gmail_read_thread(thread_id)
 
 
-@mcp.tool()
+@_tool()
 def gmail_send(
     to: str,
     subject: str,
@@ -59,7 +133,7 @@ def gmail_send(
     )
 
 
-@mcp.tool()
+@_tool()
 def gmail_draft(
     to: str = "",
     subject: str = "",
@@ -73,13 +147,13 @@ def gmail_draft(
     return tools_gmail.gmail_draft(to, subject, body, cc, bcc, html, thread_id)
 
 
-@mcp.tool()
+@_tool()
 def gmail_list_labels() -> str:
     """List all Gmail labels (system and user-created)."""
     return tools_gmail.gmail_list_labels()
 
 
-@mcp.tool()
+@_tool()
 def gmail_modify_labels(
     message_id: str, add_labels: list[str] = None, remove_labels: list[str] = None
 ) -> str:
@@ -87,67 +161,67 @@ def gmail_modify_labels(
     return tools_gmail.gmail_modify_labels(message_id, add_labels, remove_labels)
 
 
-@mcp.tool()
+@_tool()
 def gmail_send_draft(draft_id: str) -> str:
     """Send an existing Gmail draft."""
     return tools_gmail.gmail_send_draft(draft_id)
 
 
-@mcp.tool()
+@_tool()
 def gmail_get_attachment(message_id: str, attachment_id: str) -> str:
     """Download a Gmail attachment and return its base64 data."""
     return tools_gmail.gmail_get_attachment(message_id, attachment_id)
 
 
-@mcp.tool()
+@_tool()
 def gmail_trash(message_id: str) -> str:
     """Move a Gmail message to the trash."""
     return tools_gmail.gmail_trash(message_id)
 
 
-@mcp.tool()
+@_tool()
 def gmail_untrash(message_id: str) -> str:
     """Remove a Gmail message from the trash."""
     return tools_gmail.gmail_untrash(message_id)
 
 
-@mcp.tool()
+@_tool()
 def gmail_create_label(name: str) -> str:
     """Create a new Gmail label."""
     return tools_gmail.gmail_create_label(name)
 
 
-@mcp.tool()
+@_tool()
 def gmail_delete_label(label_id: str) -> str:
     """Delete a Gmail label."""
     return tools_gmail.gmail_delete_label(label_id)
 
 
-@mcp.tool()
+@_tool()
 def gmail_list_filters() -> str:
     """List all Gmail filters."""
     return tools_gmail.gmail_list_filters()
 
 
-@mcp.tool()
+@_tool()
 def gmail_create_filter(criteria: dict, action: dict) -> str:
     """Create a Gmail filter. criteria: {from, to, subject, query, hasAttachment}. action: {addLabelIds, removeLabelIds, forward}."""
     return tools_gmail.gmail_create_filter(criteria, action)
 
 
-@mcp.tool()
+@_tool()
 def gmail_delete_filter(filter_id: str) -> str:
     """Delete a Gmail filter."""
     return tools_gmail.gmail_delete_filter(filter_id)
 
 
-@mcp.tool()
+@_tool()
 def gmail_get_vacation() -> str:
     """Get current Gmail vacation/auto-reply settings."""
     return tools_gmail.gmail_get_vacation()
 
 
-@mcp.tool()
+@_tool()
 def gmail_set_vacation(
     enable: bool,
     subject: str = "",
@@ -164,7 +238,7 @@ def gmail_set_vacation(
     )
 
 
-@mcp.tool()
+@_tool()
 def gmail_batch_modify_labels(
     message_ids: list[str],
     add_labels: list[str] = None,
@@ -174,19 +248,19 @@ def gmail_batch_modify_labels(
     return tools_gmail.gmail_batch_modify_labels(message_ids, add_labels, remove_labels)
 
 
-@mcp.tool()
+@_tool()
 def gmail_batch_delete(message_ids: list[str]) -> str:
     """Permanently delete a list of message IDs in one API call."""
     return tools_gmail.gmail_batch_delete(message_ids)
 
 
-@mcp.tool()
+@_tool()
 def gmail_batch_archive(message_ids: list[str]) -> str:
     """Remove INBOX label from a list of messages (archive) in one API call."""
     return tools_gmail.gmail_batch_archive(message_ids)
 
 
-@mcp.tool()
+@_tool()
 def gmail_batch_mark_read(message_ids: list[str]) -> str:
     """Mark a list of messages as read (remove UNREAD label) in one API call."""
     return tools_gmail.gmail_batch_mark_read(message_ids)
@@ -195,13 +269,13 @@ def gmail_batch_mark_read(message_ids: list[str]) -> str:
 # ── Calendar ─────────────────────────────────────────────────────────────────
 
 
-@mcp.tool()
+@_tool()
 def calendar_list_calendars() -> str:
     """List all calendars the user has access to."""
     return tools_calendar.calendar_list_calendars()
 
 
-@mcp.tool()
+@_tool()
 def calendar_get_events(
     calendar_id: str = "primary",
     time_min: str = "",
@@ -215,7 +289,7 @@ def calendar_get_events(
     )
 
 
-@mcp.tool()
+@_tool()
 def calendar_create_event(
     summary: str,
     start: str,
@@ -245,7 +319,7 @@ def calendar_create_event(
     )
 
 
-@mcp.tool()
+@_tool()
 def calendar_update_event(
     event_id: str,
     calendar_id: str = "primary",
@@ -275,7 +349,7 @@ def calendar_update_event(
     )
 
 
-@mcp.tool()
+@_tool()
 def calendar_delete_event(
     event_id: str, calendar_id: str = "primary", send_updates: str = "none"
 ) -> str:
@@ -283,7 +357,7 @@ def calendar_delete_event(
     return tools_calendar.calendar_delete_event(event_id, calendar_id, send_updates)
 
 
-@mcp.tool()
+@_tool()
 def calendar_freebusy(
     time_min: str,
     time_max: str,
@@ -294,7 +368,7 @@ def calendar_freebusy(
     return tools_calendar.calendar_freebusy(time_min, time_max, calendars, timezone)
 
 
-@mcp.tool()
+@_tool()
 def calendar_list_recurring_instances(
     event_id: str,
     calendar_id: str = "primary",
@@ -308,7 +382,7 @@ def calendar_list_recurring_instances(
     )
 
 
-@mcp.tool()
+@_tool()
 def calendar_quick_add(text: str, calendar_id: str = "primary") -> str:
     """Create an event from natural language (e.g. 'Lunch with John tomorrow at noon')."""
     return tools_calendar.calendar_quick_add(text, calendar_id)
@@ -317,43 +391,43 @@ def calendar_quick_add(text: str, calendar_id: str = "primary") -> str:
 # ── Meet ─────────────────────────────────────────────────────────────────────
 
 
-@mcp.tool()
+@_tool()
 def meet_create_space() -> str:
     """Create a new Google Meet meeting space. Returns meeting URI and code."""
     return tools_meet.meet_create_space()
 
 
-@mcp.tool()
+@_tool()
 def meet_get_space(space_name: str) -> str:
     """Get details about a Google Meet meeting space by its resource name (e.g. 'spaces/abc-defg-hij')."""
     return tools_meet.meet_get_space(space_name)
 
 
-@mcp.tool()
+@_tool()
 def meet_list_participants(conference_record_name: str) -> str:
     """List participants and their sessions for a conference record (e.g. 'conferenceRecords/abc-defg-hij')."""
     return tools_meet.meet_list_participants(conference_record_name)
 
 
-@mcp.tool()
+@_tool()
 def meet_get_artifacts(conference_record_name: str) -> str:
     """Get recordings, transcripts, and transcript entries for a conference record."""
     return tools_meet.meet_get_artifacts(conference_record_name)
 
 
-@mcp.tool()
+@_tool()
 def meet_end_conference(space_name: str) -> str:
     """End an active conference in a meeting space."""
     return tools_meet.meet_end_conference(space_name)
 
 
-@mcp.tool()
+@_tool()
 def meet_list_conference_records(max_results: int = 25) -> str:
     """List past conference records (meeting history)."""
     return tools_meet.meet_list_conference_records(max_results)
 
 
-@mcp.tool()
+@_tool()
 def meet_list_participant_sessions(
     conference_record_name: str, participant_name: str
 ) -> str:
@@ -366,19 +440,19 @@ def meet_list_participant_sessions(
 # ── Drive ────────────────────────────────────────────────────────────────────
 
 
-@mcp.tool()
+@_tool()
 def drive_search(query: str = "", max_results: int = 20) -> str:
     """Search Google Drive files. Uses Drive query syntax: 'name contains \"report\"', 'mimeType=\"application/pdf\"', etc."""
     return tools_drive.drive_search(query, max_results)
 
 
-@mcp.tool()
+@_tool()
 def drive_read_file(file_id: str) -> str:
     """Read the text content of a Drive file (Google Docs/Sheets/Slides exported, or raw text files)."""
     return tools_drive.drive_read_file(file_id)
 
 
-@mcp.tool()
+@_tool()
 def drive_create_file(
     name: str,
     content: str = "",
@@ -392,13 +466,13 @@ def drive_create_file(
     )
 
 
-@mcp.tool()
+@_tool()
 def drive_list_folder(folder_id: str = "root", max_results: int = 50) -> str:
     """List contents of a Drive folder."""
     return tools_drive.drive_list_folder(folder_id, max_results)
 
 
-@mcp.tool()
+@_tool()
 def drive_share_file(
     file_id: str, email: str, role: str = "reader", send_notification: bool = True
 ) -> str:
@@ -406,61 +480,61 @@ def drive_share_file(
     return tools_drive.drive_share_file(file_id, email, role, send_notification)
 
 
-@mcp.tool()
+@_tool()
 def drive_create_folder(name: str, parent_id: str = "") -> str:
     """Create a folder in Google Drive."""
     return tools_drive.drive_create_folder(name, parent_id)
 
 
-@mcp.tool()
+@_tool()
 def drive_copy_file(file_id: str, name: str = "", folder_id: str = "") -> str:
     """Copy a file in Google Drive."""
     return tools_drive.drive_copy_file(file_id, name, folder_id)
 
 
-@mcp.tool()
+@_tool()
 def drive_export(file_id: str, mime_type: str) -> str:
     """Export a Google Workspace file to a format (PDF, DOCX, CSV, XLSX, PPTX, PNG, etc)."""
     return tools_drive.drive_export(file_id, mime_type)
 
 
-@mcp.tool()
+@_tool()
 def drive_add_comment(file_id: str, content: str) -> str:
     """Add a comment to a Drive file."""
     return tools_drive.drive_add_comment(file_id, content)
 
 
-@mcp.tool()
+@_tool()
 def drive_list_comments(file_id: str, max_results: int = 20) -> str:
     """List comments on a Drive file."""
     return tools_drive.drive_list_comments(file_id, max_results)
 
 
-@mcp.tool()
+@_tool()
 def drive_list_revisions(file_id: str) -> str:
     """List file revisions (version history)."""
     return tools_drive.drive_list_revisions(file_id)
 
 
-@mcp.tool()
+@_tool()
 def drive_list_permissions(file_id: str) -> str:
     """List sharing permissions on a file."""
     return tools_drive.drive_list_permissions(file_id)
 
 
-@mcp.tool()
+@_tool()
 def drive_delete_permission(file_id: str, permission_id: str) -> str:
     """Remove a sharing permission from a file."""
     return tools_drive.drive_delete_permission(file_id, permission_id)
 
 
-@mcp.tool()
+@_tool()
 def drive_trash(file_id: str) -> str:
     """Move a file to the trash."""
     return tools_drive.drive_trash(file_id)
 
 
-@mcp.tool()
+@_tool()
 def drive_untrash(file_id: str) -> str:
     """Restore a file from the trash."""
     return tools_drive.drive_untrash(file_id)
@@ -469,25 +543,25 @@ def drive_untrash(file_id: str) -> str:
 # ── Docs ─────────────────────────────────────────────────────────────────────
 
 
-@mcp.tool()
+@_tool()
 def docs_create(title: str, body_text: str = "") -> str:
     """Create a new Google Doc with optional initial text content."""
     return tools_docs.docs_create(title, body_text)
 
 
-@mcp.tool()
+@_tool()
 def docs_read(document_id: str) -> str:
     """Read the full text content of a Google Doc."""
     return tools_docs.docs_read(document_id)
 
 
-@mcp.tool()
+@_tool()
 def docs_insert_text(document_id: str, text: str, index: int = 1) -> str:
     """Insert text at a specific position in a Google Doc. Index 1 = beginning."""
     return tools_docs.docs_insert_text(document_id, text, index)
 
 
-@mcp.tool()
+@_tool()
 def docs_find_replace(
     document_id: str, find_text: str, replace_text: str, match_case: bool = False
 ) -> str:
@@ -497,19 +571,19 @@ def docs_find_replace(
     )
 
 
-@mcp.tool()
+@_tool()
 def docs_append_text(document_id: str, text: str) -> str:
     """Append text to the end of a Google Doc."""
     return tools_docs.docs_append_text(document_id, text)
 
 
-@mcp.tool()
+@_tool()
 def docs_insert_table(document_id: str, rows: int, columns: int, index: int = 1) -> str:
     """Insert a table into a Google Doc."""
     return tools_docs.docs_insert_table(document_id, rows, columns, index)
 
 
-@mcp.tool()
+@_tool()
 def docs_insert_image(
     document_id: str,
     image_uri: str,
@@ -523,7 +597,7 @@ def docs_insert_image(
     )
 
 
-@mcp.tool()
+@_tool()
 def docs_format_text(
     document_id: str,
     start_index: int,
@@ -549,7 +623,7 @@ def docs_format_text(
     )
 
 
-@mcp.tool()
+@_tool()
 def docs_insert_bullets(
     document_id: str,
     start_index: int,
@@ -562,7 +636,7 @@ def docs_insert_bullets(
     )
 
 
-@mcp.tool()
+@_tool()
 def docs_insert_page_break(document_id: str, index: int) -> str:
     """Insert a page break in a Google Doc."""
     return tools_docs.docs_insert_page_break(document_id, index)
@@ -571,61 +645,61 @@ def docs_insert_page_break(document_id: str, index: int) -> str:
 # ── Sheets ───────────────────────────────────────────────────────────────────
 
 
-@mcp.tool()
+@_tool()
 def sheets_read(spreadsheet_id: str, range: str = "Sheet1") -> str:
     """Read values from a Google Sheet. Use A1 notation for ranges (e.g. 'Sheet1!A1:D10')."""
     return tools_sheets.sheets_read(spreadsheet_id, range)
 
 
-@mcp.tool()
+@_tool()
 def sheets_write(spreadsheet_id: str, range: str, values: list[list]) -> str:
     """Write values to a Google Sheet. Values is a 2D array like [['Name','Age'],['Alice',30]]."""
     return tools_sheets.sheets_write(spreadsheet_id, range, values)
 
 
-@mcp.tool()
+@_tool()
 def sheets_append(spreadsheet_id: str, range: str, values: list[list]) -> str:
     """Append rows to a Google Sheet after existing data."""
     return tools_sheets.sheets_append(spreadsheet_id, range, values)
 
 
-@mcp.tool()
+@_tool()
 def sheets_create(title: str, sheet_names: list[str] = None) -> str:
     """Create a new Google Spreadsheet with optional custom sheet/tab names."""
     return tools_sheets.sheets_create(title, sheet_names)
 
 
-@mcp.tool()
+@_tool()
 def sheets_clear(spreadsheet_id: str, range: str) -> str:
     """Clear values from a range in a Google Sheet."""
     return tools_sheets.sheets_clear(spreadsheet_id, range)
 
 
-@mcp.tool()
+@_tool()
 def sheets_get_info(spreadsheet_id: str) -> str:
     """Get spreadsheet metadata — title, sheets/tabs, row and column counts."""
     return tools_sheets.sheets_get_info(spreadsheet_id)
 
 
-@mcp.tool()
+@_tool()
 def sheets_batch_update(spreadsheet_id: str, data: list[dict]) -> str:
     """Write to multiple ranges in one request. data: [{"range": "A1", "values": [[...]]}]."""
     return tools_sheets.sheets_batch_update(spreadsheet_id, data)
 
 
-@mcp.tool()
+@_tool()
 def sheets_add_sheet(spreadsheet_id: str, title: str) -> str:
     """Add a new sheet/tab to a spreadsheet."""
     return tools_sheets.sheets_add_sheet(spreadsheet_id, title)
 
 
-@mcp.tool()
+@_tool()
 def sheets_delete_sheet(spreadsheet_id: str, sheet_id: int) -> str:
     """Delete a sheet/tab (by numeric sheet ID, not name)."""
     return tools_sheets.sheets_delete_sheet(spreadsheet_id, sheet_id)
 
 
-@mcp.tool()
+@_tool()
 def sheets_merge_cells(
     spreadsheet_id: str,
     sheet_id: int,
@@ -641,7 +715,7 @@ def sheets_merge_cells(
     )
 
 
-@mcp.tool()
+@_tool()
 def sheets_add_chart(
     spreadsheet_id: str,
     sheet_id: int,
@@ -655,7 +729,7 @@ def sheets_add_chart(
     )
 
 
-@mcp.tool()
+@_tool()
 def sheets_add_conditional_format(
     spreadsheet_id: str,
     sheet_id: int,
@@ -681,7 +755,7 @@ def sheets_add_conditional_format(
     )
 
 
-@mcp.tool()
+@_tool()
 def sheets_add_named_range(
     spreadsheet_id: str,
     name: str,
@@ -700,13 +774,13 @@ def sheets_add_named_range(
 # ── Tasks ────────────────────────────────────────────────────────────────────
 
 
-@mcp.tool()
+@_tool()
 def tasks_list_tasklists() -> str:
     """List all Google Tasks task lists."""
     return tools_tasks.tasks_list_tasklists()
 
 
-@mcp.tool()
+@_tool()
 def tasks_list(
     tasklist_id: str = "@default", show_completed: bool = False, max_results: int = 50
 ) -> str:
@@ -714,7 +788,7 @@ def tasks_list(
     return tools_tasks.tasks_list(tasklist_id, show_completed, max_results)
 
 
-@mcp.tool()
+@_tool()
 def tasks_create(
     title: str,
     tasklist_id: str = "@default",
@@ -726,7 +800,7 @@ def tasks_create(
     return tools_tasks.tasks_create(title, tasklist_id, notes, due, parent)
 
 
-@mcp.tool()
+@_tool()
 def tasks_update(
     task_id: str,
     tasklist_id: str = "@default",
@@ -739,19 +813,19 @@ def tasks_update(
     return tools_tasks.tasks_update(task_id, tasklist_id, title, notes, status, due)
 
 
-@mcp.tool()
+@_tool()
 def tasks_delete(task_id: str, tasklist_id: str = "@default") -> str:
     """Delete a task."""
     return tools_tasks.tasks_delete(task_id, tasklist_id)
 
 
-@mcp.tool()
+@_tool()
 def tasks_create_tasklist(title: str) -> str:
     """Create a new task list."""
     return tools_tasks.tasks_create_tasklist(title)
 
 
-@mcp.tool()
+@_tool()
 def tasks_move(
     task_id: str, tasklist_id: str = "@default", parent: str = "", previous: str = ""
 ) -> str:
@@ -759,7 +833,7 @@ def tasks_move(
     return tools_tasks.tasks_move(task_id, tasklist_id, parent, previous)
 
 
-@mcp.tool()
+@_tool()
 def tasks_clear_completed(tasklist_id: str = "@default") -> str:
     """Clear all completed tasks from a task list."""
     return tools_tasks.tasks_clear_completed(tasklist_id)
@@ -768,19 +842,19 @@ def tasks_clear_completed(tasklist_id: str = "@default") -> str:
 # ── Contacts ─────────────────────────────────────────────────────────────────
 
 
-@mcp.tool()
+@_tool()
 def contacts_search(query: str, max_results: int = 20) -> str:
     """Search contacts by name, email, or phone number."""
     return tools_contacts.contacts_search(query, max_results)
 
 
-@mcp.tool()
+@_tool()
 def contacts_list(max_results: int = 50) -> str:
     """List all contacts sorted by last name."""
     return tools_contacts.contacts_list(max_results)
 
 
-@mcp.tool()
+@_tool()
 def contacts_create(
     given_name: str,
     family_name: str = "",
@@ -795,7 +869,7 @@ def contacts_create(
     )
 
 
-@mcp.tool()
+@_tool()
 def contacts_update(
     resource_name: str,
     given_name: str = "",
@@ -811,25 +885,25 @@ def contacts_update(
     )
 
 
-@mcp.tool()
+@_tool()
 def contacts_delete(resource_name: str) -> str:
     """Delete a contact by resource name."""
     return tools_contacts.contacts_delete(resource_name)
 
 
-@mcp.tool()
+@_tool()
 def contacts_list_groups(max_results: int = 50) -> str:
     """List all contact groups (labels)."""
     return tools_contacts.contacts_list_groups(max_results)
 
 
-@mcp.tool()
+@_tool()
 def contacts_create_group(name: str) -> str:
     """Create a new contact group."""
     return tools_contacts.contacts_create_group(name)
 
 
-@mcp.tool()
+@_tool()
 def contacts_modify_group_members(
     group_resource_name: str,
     add_contacts: list[str] = None,
@@ -841,19 +915,19 @@ def contacts_modify_group_members(
     )
 
 
-@mcp.tool()
+@_tool()
 def contacts_batch_create(contacts: list[dict]) -> str:
     """Create multiple contacts at once. Each dict: {givenName, familyName, email, phone, organization, title}."""
     return tools_contacts.contacts_batch_create(contacts)
 
 
-@mcp.tool()
+@_tool()
 def contacts_batch_delete(resource_names: list[str]) -> str:
     """Delete multiple contacts at once."""
     return tools_contacts.contacts_batch_delete(resource_names)
 
 
-@mcp.tool()
+@_tool()
 def contacts_get_photo(resource_name: str) -> str:
     """Get the photo URL for a contact."""
     return tools_contacts.contacts_get_photo(resource_name)
@@ -862,19 +936,19 @@ def contacts_get_photo(resource_name: str) -> str:
 # ── Slides ───────────────────────────────────────────────────────────────────
 
 
-@mcp.tool()
+@_tool()
 def slides_create(title: str) -> str:
     """Create a new Google Slides presentation."""
     return tools_slides.slides_create(title)
 
 
-@mcp.tool()
+@_tool()
 def slides_read(presentation_id: str) -> str:
     """Read a presentation's metadata and text content from all slides."""
     return tools_slides.slides_read(presentation_id)
 
 
-@mcp.tool()
+@_tool()
 def slides_add_slide(
     presentation_id: str, layout: str = "BLANK", insertion_index: int = -1
 ) -> str:
@@ -882,7 +956,7 @@ def slides_add_slide(
     return tools_slides.slides_add_slide(presentation_id, layout, insertion_index)
 
 
-@mcp.tool()
+@_tool()
 def slides_add_text(
     presentation_id: str, slide_id: str, text: str, shape_id: str = ""
 ) -> str:
@@ -892,7 +966,7 @@ def slides_add_text(
     )
 
 
-@mcp.tool()
+@_tool()
 def slides_insert_shape(
     presentation_id: str,
     slide_id: str,
@@ -908,7 +982,7 @@ def slides_insert_shape(
     )
 
 
-@mcp.tool()
+@_tool()
 def slides_insert_image(
     presentation_id: str,
     slide_id: str,
@@ -924,7 +998,7 @@ def slides_insert_image(
     )
 
 
-@mcp.tool()
+@_tool()
 def slides_insert_table(
     presentation_id: str,
     slide_id: str,
@@ -941,7 +1015,7 @@ def slides_insert_table(
     )
 
 
-@mcp.tool()
+@_tool()
 def slides_insert_video(
     presentation_id: str,
     slide_id: str,
@@ -957,7 +1031,7 @@ def slides_insert_video(
     )
 
 
-@mcp.tool()
+@_tool()
 def slides_format_text(
     presentation_id: str,
     shape_id: str,
@@ -983,7 +1057,7 @@ def slides_format_text(
     )
 
 
-@mcp.tool()
+@_tool()
 def slides_get_thumbnail(presentation_id: str, slide_id: str) -> str:
     """Get a thumbnail image URL for a slide."""
     return tools_slides.slides_get_thumbnail(presentation_id, slide_id)
@@ -992,25 +1066,25 @@ def slides_get_thumbnail(presentation_id: str, slide_id: str) -> str:
 # ── Forms ────────────────────────────────────────────────────────────────────
 
 
-@mcp.tool()
+@_tool()
 def forms_create(title: str, description: str = "") -> str:
     """Create a new Google Form."""
     return tools_forms.forms_create(title, description)
 
 
-@mcp.tool()
+@_tool()
 def forms_read(form_id: str) -> str:
     """Read a form's structure, questions, and settings."""
     return tools_forms.forms_read(form_id)
 
 
-@mcp.tool()
+@_tool()
 def forms_list_responses(form_id: str, max_results: int = 50) -> str:
     """List all responses submitted to a Google Form."""
     return tools_forms.forms_list_responses(form_id, max_results)
 
 
-@mcp.tool()
+@_tool()
 def forms_add_question(
     form_id: str,
     title: str,
@@ -1026,7 +1100,7 @@ def forms_add_question(
     )
 
 
-@mcp.tool()
+@_tool()
 def forms_update_question(
     form_id: str, item_index: int, title: str = "", required: bool = None
 ) -> str:
@@ -1034,19 +1108,19 @@ def forms_update_question(
     return tools_forms.forms_update_question(form_id, item_index, title, required)
 
 
-@mcp.tool()
+@_tool()
 def forms_delete_question(form_id: str, item_index: int) -> str:
     """Delete a question from a form by its 0-based index."""
     return tools_forms.forms_delete_question(form_id, item_index)
 
 
-@mcp.tool()
+@_tool()
 def forms_move_question(form_id: str, from_index: int, to_index: int) -> str:
     """Move/reorder a question in a form."""
     return tools_forms.forms_move_question(form_id, from_index, to_index)
 
 
-@mcp.tool()
+@_tool()
 def forms_update_settings(
     form_id: str, is_quiz: bool = None, description: str = ""
 ) -> str:
@@ -1060,7 +1134,7 @@ def forms_update_settings(
 # Google calls are capped at 50% of each free monthly allowance (see maps_usage).
 
 
-@mcp.tool()
+@_tool()
 def places_search(
     query: str, max_results: int = 3, language: str = "en", source: str = "auto"
 ) -> str:
@@ -1069,13 +1143,13 @@ def places_search(
     return tools_places.places_search(query, max_results, language, source)
 
 
-@mcp.tool()
+@_tool()
 def places_opening_hours(name: str, lat: float, lng: float, place_id: str = "") -> str:
     """Weekly opening hours from Google for one place. Uses the scarcest free allowance (1,000/month) — call only for flexible places in a plan. Cached 30 days."""
     return tools_places.places_opening_hours(name, lat, lng, place_id)
 
 
-@mcp.tool()
+@_tool()
 def maps_route_matrix(
     places: list[dict],
     mode: str = "WALK",
@@ -1083,10 +1157,12 @@ def maps_route_matrix(
     taxi_time_factor: float = 1.3,
 ) -> str:
     """Travel time in minutes between every pair of places. mode: WALK (Google real routes), TRANSIT (Google public transport; needs departure_time for timetables) or DRIVE (free OSRM free-flow time × taxi_time_factor)."""
-    return tools_places.maps_route_matrix(places, mode, departure_time, taxi_time_factor)
+    return tools_places.maps_route_matrix(
+        places, mode, departure_time, taxi_time_factor
+    )
 
 
-@mcp.tool()
+@_tool()
 def maps_transit_directions(
     origin: dict,
     destination: dict,
@@ -1108,7 +1184,7 @@ def maps_transit_directions(
     )
 
 
-@mcp.tool()
+@_tool()
 def maps_optimize_route(
     start: dict,
     places: list[dict],
@@ -1131,13 +1207,13 @@ def maps_optimize_route(
     )
 
 
-@mcp.tool()
+@_tool()
 def maps_usage() -> str:
     """Month-to-date Google Maps usage per billing SKU, with the guard limit (50% of the free allowance) and what's left."""
     return tools_places.maps_usage()
 
 
-@mcp.tool()
+@_tool()
 def maps_export_kml(title: str, layers: list[dict], output_path: str) -> str:
     """Write a KML file to import into Google My Maps (max 10 layers). layers: [{"name": "Day 1 — ...", "places": [{"name", "lat", "lng", "description"?, "maps_url"?}]}]. output_path: absolute file path."""
     return tools_places.maps_export_kml(title, layers, output_path)
